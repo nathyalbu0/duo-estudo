@@ -7,6 +7,7 @@ import type { Profile, State } from "../../types";
 import { fmtHours, pct } from "../../utils/format";
 import { topPriorities } from "../../utils/priorityCalculator";
 import { editalProgress, pendingReviews, sessionsOf, weekMinutes } from "../../utils/stats";
+import { DpdfPlanSummary } from "./DpdfPlan";
 import { ExamCountdownPill } from "./ExamCountdownModal";
 import { SURFACE, ThinBar } from "./shared";
 
@@ -14,10 +15,12 @@ export function MyDashboard({
   state,
   profile,
   onStartStudy,
+  onOpenPlan,
 }: {
   state: State;
   profile: Profile;
   onStartStudy: () => void;
+  onOpenPlan?: () => void;
 }) {
   const queryClient = useQueryClient();
   const meta = PROFILES[profile];
@@ -82,6 +85,10 @@ export function MyDashboard({
           </div>
         </div>
       </section>
+
+      {profile === "nathaly" && onOpenPlan && (
+        <DpdfPlanSummary state={state} onOpenPlan={onOpenPlan} />
+      )}
 
       <section aria-label="Prioridades de hoje" className={`${SURFACE} p-6`}>
         <h2 className="text-base font-semibold text-[#FAFAFA]">Prioridades de Hoje</h2>

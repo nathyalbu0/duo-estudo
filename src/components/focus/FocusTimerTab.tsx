@@ -327,7 +327,7 @@ export function FocusTimerTab({ state, profile }: { state: State; profile: Profi
                   <input
                     aria-label="Minutos líquidos da sessão"
                     type="number"
-                    min={0} max={1440}
+                    min={0} max={1440} step={1}
                     inputMode="numeric"
                     placeholder="0"
                     value={minutesValue}
@@ -341,7 +341,7 @@ export function FocusTimerTab({ state, profile }: { state: State; profile: Profi
                 <input
                   aria-label="Total de questões feitas"
                   type="number"
-                  min={0} max={10000}
+                  min={0} max={10000} step={1}
                   inputMode="numeric"
                   placeholder="0"
                   value={questions}
@@ -354,7 +354,7 @@ export function FocusTimerTab({ state, profile }: { state: State; profile: Profi
                 <input
                   aria-label="Total de acertos"
                   type="number"
-                  min={0} max={10000}
+                  min={0} max={10000} step={1}
                   inputMode="numeric"
                   placeholder="0"
                   value={correct}

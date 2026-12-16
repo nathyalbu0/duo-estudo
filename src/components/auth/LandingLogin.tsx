@@ -1,7 +1,9 @@
 import { useState, type FormEvent } from "react";
-import { ArrowRight, Eye, EyeOff, WifiOff, X } from "lucide-react";
+import { ArrowRight, Eye, EyeOff, RefreshCw, WifiOff, X } from "lucide-react";
+import { APP_VERSION_LABEL, forceAppUpdate } from "../../lib/appVersion";
 import type { Profile, State } from "../../types";
-import { fmtHours } from "../../utils/format";
+import { DPDF_EXAM } from "../../utils/dpdfPlan";
+import { countdownLabel, daysUntilExam, fmtHours } from "../../utils/format";
 import { pendingReviews, streakDays, weekMinutes } from "../../utils/stats";
 import { DuoLogo } from "../layout/DuoLogo";
 
@@ -16,11 +18,14 @@ function fmtGoalHours(minutes: number): string {
 export function LandingPage({
   state,
   onEnter,
+  onOpenPlan,
   signedInProfile,
   localFallback,
 }: {
   state: State | undefined;
   onEnter: () => void;
+  /** Atalho direto para a aba Meu Plano (só Nathaly logada). */
+  onOpenPlan?: () => void;
   signedInProfile?: Profile | null;
   localFallback?: boolean;
 }) {
@@ -99,6 +104,25 @@ export function LandingPage({
           <ArrowRight size={17} aria-hidden className="transition-transform group-hover:translate-x-0.5" />
         </button>
 
+        {signedInProfile === "nathaly" &&
+          (() => {
+            const days = daysUntilExam(DPDF_EXAM.examDate);
+            return (
+              <button
+                type="button"
+                onClick={onOpenPlan ?? onEnter}
+                className="rise mt-5 inline-flex items-center gap-2 rounded-full border border-[#8B5CF6]/40 bg-[#8B5CF6]/10 px-4 py-2 text-sm font-medium text-[#FAFAFA] transition hover:bg-[#8B5CF6]/20"
+                style={{ animationDelay: "0.28s" }}
+              >
+                <span aria-hidden className="h-2 w-2 rounded-full bg-[#8B5CF6]" />
+                Meu Plano ·{" "}
+                {days !== null && days >= 0
+                  ? `${countdownLabel(days)} para a DPDF`
+                  : "DPDF em 21 de fevereiro de 2027"}
+              </button>
+            );
+          })()}
+
         {localFallback && (
           <p
             role="status"
@@ -112,14 +136,36 @@ export function LandingPage({
       </main>
 
       <footer className="pb-safe">
-        <div className="mx-auto flex w-full max-w-3xl flex-wrap items-baseline justify-center gap-x-10 gap-y-2 border-t border-white/[0.06] px-5 py-6">
-          {stats.map((item) => (
-            <p key={item.label} className="text-sm text-[#71717A]">
-              {item.label}{" "}
-              <span className="font-medium tabular-nums text-[#FAFAFA]">{item.value}</span>
+        <div className="mx-auto w-full max-w-3xl border-t border-white/[0.06] px-5 py-6">
+          <div className="flex flex-wrap items-baseline justify-center gap-x-10 gap-y-2">
+            {stats.map((item) => (
+              <p key={item.label} className="text-sm text-[#71717A]">
+                {item.label}{" "}
+                <span className="font-medium tabular-nums text-[#FAFAFA]">{item.value}</span>
+              </p>
+            ))}
+          </div>
+
+          <div className="mx-auto mt-6 max-w-xl rounded-2xl border border-white/[0.07] bg-[#111114] p-4 text-left">
+            <p className="text-sm font-semibold text-[#FAFAFA]">{APP_VERSION_LABEL}</p>
+            <p className="mt-1.5 text-sm leading-relaxed text-[#A1A1AA]">
+              Abre pelo ícone da tela inicial e não vê o <strong className="text-[#FAFAFA]">Meu Plano</strong>?
+              Feche o app de verdade (tire da lista de apps abertos) e reabra pelo ícone. Se continuar
+              antigo, apague o ícone e adicione de novo pelo navegador. Se o seu app é o deploy próprio,
+              baixe o zip atualizado abaixo e redeploye — seus dados no Supabase continuam os mesmos.
             </p>
-          ))}
-                  </div>
+            <div className="mt-4 flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => void forceAppUpdate()}
+                className="inline-flex min-h-11 items-center gap-2 rounded-full bg-[#FAFAFA] px-4 py-2 text-sm font-semibold text-black transition hover:bg-white"
+              >
+                <RefreshCw size={15} aria-hidden />
+                Atualizar app agora
+              </button>
+            </div>
+          </div>
+        </div>
       </footer>
     </div>
   );

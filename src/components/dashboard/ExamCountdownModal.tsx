@@ -5,12 +5,31 @@ import { CalendarDays, Loader2, Pencil, X } from "lucide-react";
 import { PROFILES } from "../../lib/profiles";
 import { api } from "../../services/api";
 import type { Profile, State } from "../../types";
+import { DPDF_EXAM } from "../../utils/dpdfPlan";
 import { countdownLabel, daysUntilExam } from "../../utils/format";
 
 export function ExamCountdownPill({ state, profile }: { state: State; profile: Profile }) {
   const queryClient = useQueryClient();
   const meta = PROFILES[profile];
-  const countdown = state.examCountdowns?.[profile] ?? { targetExam: "", examDate: null };
+  const stored = state.examCountdowns?.[profile] ?? { targetExam: "", examDate: null };
+  // Garantia de exibição para a Nathaly: se a contagem ainda não foi gravada
+  // (Supabase recusou/sem coluna exam_date), o painel mostra a contagem da
+  // DPDF do plano em vez de "Definir data da prova". Um alvo diferente que
+  // ela mesma escolheu, sem data, continua sendo respeitado.
+  const storedTarget = stored.targetExam
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase();
+  const countdown =
+    profile === "nathaly" &&
+    !stored.examDate &&
+    (!storedTarget ||
+      storedTarget.includes("dpdf") ||
+      storedTarget.includes("defensoria") ||
+      storedTarget.includes("desenvolvimento de sistemas") ||
+      storedTarget.includes("trt"))
+      ? { targetExam: DPDF_EXAM.targetExam, examDate: DPDF_EXAM.examDate }
+      : stored;
   const days = daysUntilExam(countdown.examDate);
   const urgent = days !== null && days >= 0 && days < 30;
   const [open, setOpen] = useState(false);

@@ -2,6 +2,7 @@ import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { WifiOff } from "lucide-react";
 import { LandingPage, LoginModal } from "./components/auth/LandingLogin";
+import { DpdfPlanView } from "./components/dashboard/DpdfPlan";
 import { DuoProgress } from "./components/dashboard/DuoProgress";
 import { MyDashboard } from "./components/dashboard/MyDashboard";
 import { ErrorNotebookTab } from "./components/focus/ErrorNotebookTab";
@@ -65,6 +66,14 @@ function Shell() {
     if (!signedInProfile && stage === "app") setStage("home");
   }, [signedInProfile, stage]);
 
+  // "Meu Plano" é só da Nathaly: se a aba estiver selecionada num perfil
+  // sem acesso a ela, volta ao painel em vez de mostrar a tela vazia.
+  useEffect(() => {
+    if (tab === "plano" && signedInProfile && signedInProfile !== "nathaly") {
+      setTab("painel");
+    }
+  }, [tab, signedInProfile]);
+
   const stateQuery = useQuery({
     queryKey: ["state"],
     queryFn: () => api.getState({}),
@@ -77,6 +86,15 @@ function Shell() {
       setStage("app");
     } else {
       setLoginOpen(true);
+    }
+  };
+
+  const enterPlan = () => {
+    if (signedInProfile === "nathaly") {
+      setTab("plano");
+      setStage("app");
+    } else {
+      enterPlatform();
     }
   };
 
@@ -121,6 +139,7 @@ function Shell() {
         <LandingPage
           state={state}
           onEnter={enterPlatform}
+          onOpenPlan={enterPlan}
           signedInProfile={signedInProfile}
           localFallback={localFallback}
         />
@@ -209,6 +228,17 @@ function Shell() {
                   profile={profile}
                   onStartStudy={() => {
                     setFocusTab("timer");
+                    setTab("foco");
+                  }}
+                  onOpenPlan={() => setTab("plano")}
+                />
+              )}
+              {tab === "plano" && profile === "nathaly" && (
+                <DpdfPlanView
+                  state={state}
+                  onOpenEdital={() => setTab("edital")}
+                  onOpenGran={() => {
+                    setFocusTab("gran");
                     setTab("foco");
                   }}
                 />

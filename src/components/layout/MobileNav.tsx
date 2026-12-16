@@ -1,9 +1,10 @@
-import { LogOut } from "lucide-react";
+import { LogOut, RefreshCw } from "lucide-react";
+import { APP_VERSION_SHORT_LABEL, forceAppUpdate } from "../../lib/appVersion";
 import { PROFILES } from "../../lib/profiles";
 import type { Profile } from "../../types";
 import { DuoLogo } from "./DuoLogo";
 import { PartnerLiveBadge } from "./LivePresence";
-import { NAV_ITEMS, type AppTab } from "./navigation";
+import { navItemsFor, type AppTab } from "./navigation";
 
 /** Cabeçalho mobile compacto: logo, nome, indicador ao vivo e "Sair". */
 export function MobileHeader({
@@ -28,17 +29,31 @@ export function MobileHeader({
           >
             <DuoLogo size={30} decorative />
           </button>
-          <p className="truncate text-sm font-semibold">{meta.name}</p>
+          <div className="min-w-0">
+            <p className="truncate text-sm font-semibold leading-tight">{meta.name}</p>
+            <p className="truncate text-[10px] leading-tight text-[#71717A]">{APP_VERSION_SHORT_LABEL}</p>
+          </div>
           <PartnerLiveBadge />
         </div>
-        <button
-          type="button"
-          onClick={onSignOut}
-          className="flex min-h-11 shrink-0 items-center gap-1.5 px-1 text-sm text-[#71717A] transition hover:text-white"
-        >
-          <LogOut size={16} aria-hidden />
-          Sair
-        </button>
+        <div className="flex shrink-0 items-center">
+          <button
+            type="button"
+            aria-label="Atualizar app agora"
+            title="Atualizar app agora"
+            onClick={() => void forceAppUpdate()}
+            className="flex min-h-11 min-w-11 items-center justify-center px-1 text-[#71717A] transition hover:text-white"
+          >
+            <RefreshCw size={16} aria-hidden />
+          </button>
+          <button
+            type="button"
+            onClick={onSignOut}
+            className="flex min-h-11 shrink-0 items-center gap-1.5 px-1 text-sm text-[#71717A] transition hover:text-white"
+          >
+            <LogOut size={16} aria-hidden />
+            Sair
+          </button>
+        </div>
       </div>
     </header>
   );
@@ -55,13 +70,17 @@ export function MobileNav({
   profile: Profile;
 }) {
   const meta = PROFILES[profile];
+  const items = navItemsFor(profile);
   return (
     <nav
       aria-label="Áreas da plataforma"
       className="fixed inset-x-0 bottom-0 z-40 border-t border-white/[0.08] bg-[#0C0C0F]/90 pb-safe backdrop-blur-xl md:hidden"
     >
-      <ul className="grid h-16 grid-cols-4">
-        {NAV_ITEMS.map((t) => {
+      <ul
+        className="grid h-16"
+        style={{ gridTemplateColumns: `repeat(${items.length}, minmax(0, 1fr))` }}
+      >
+        {items.map((t) => {
           const Icon = t.icon;
           const active = tab === t.id;
           return (

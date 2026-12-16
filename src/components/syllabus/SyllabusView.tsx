@@ -311,6 +311,11 @@ export function SyllabusView({ state, profile }: { state: State; profile: Profil
               Meu Edital
             </h2>
             <p className="mt-1 text-sm text-[#71717A]">
+              {profile === "nathaly" && (
+                <span className="block">
+                  DPDF 21/02/2027 · CONFEF Assistente 07/03/2027 · TJDFT no radar
+                </span>
+              )}
               <span className="tabular-nums">
                 {theoryDone}/{allTopics.length} tópicos com teoria concluída
               </span>
@@ -778,7 +783,7 @@ export function SyllabusView({ state, profile }: { state: State; profile: Profil
                                   onChange={(e) => setQuickQuestions(e.target.value)}
                                   autoFocus
                                   className="mt-1 tabular-nums md:!w-24"
-                                  type="number" min={0} max={10000} inputMode="numeric"
+                                  min={0} max={10000} step={1} inputMode="numeric"
                                 />
                               </label>
                               <label className="min-w-0 flex-1 basis-28 text-xs font-medium text-[#71717A] md:flex-none">
@@ -789,7 +794,7 @@ export function SyllabusView({ state, profile }: { state: State; profile: Profil
                                   value={quickCorrect}
                                   onChange={(e) => setQuickCorrect(e.target.value)}
                                   className="mt-1 tabular-nums md:!w-24"
-                                  type="number" min={0} max={10000} inputMode="numeric"
+                                  min={0} max={10000} step={1} inputMode="numeric"
                                 />
                               </label>
                               <button

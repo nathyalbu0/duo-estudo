@@ -144,7 +144,7 @@ export function DuoProgress({ state, profile }: { state: State; profile: Profile
           <input
             id="meta-dupla"
             type="number"
-            min={1} max={200} required
+            min={1} max={200} step={1} required
             placeholder={String(state.weeklyGoalHours)}
             value={goalInput}
             onChange={(e) => setGoalInput(e.target.value)}

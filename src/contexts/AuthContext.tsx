@@ -4,13 +4,14 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
+  applyDpdfPlan,
   getActiveSession,
-  migrateLegacyData,
   onAuthChange,
   prepareAccount,
   signIn as signInRequest,
@@ -55,6 +56,45 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     void queryClient.invalidateQueries({ queryKey: ["state"] });
   }, [queryClient]);
 
+  const profileRef = useRef<Profile | null>(null);
+  const setProfileBoth = useCallback((next: Profile | null) => {
+    profileRef.current = next;
+    setProfile(next);
+  }, []);
+
+  /**
+   * Garante o plano da Nathaly (Meu Plano + contagem + matérias) no login
+   * dela, em qualquer modo. Se o Supabase falhar na primeira tentativa,
+   * tenta de novo uma vez — antes a falha era silenciosa e o plano
+   * simplesmente não aparecia para ela.
+   */
+  const ensurePlan = useCallback(
+    async (forProfile: Profile) => {
+      if (forProfile !== "nathaly") return;
+      const applied = await applyDpdfPlan(forProfile).catch(() => false);
+      if (!applied) {
+        await new Promise((resolve) => window.setTimeout(resolve, 4000));
+        if (profileRef.current !== "nathaly") return;
+        await applyDpdfPlan(forProfile).catch(() => false);
+      }
+      invalidateState();
+    },
+    [invalidateState],
+  );
+
+  const prepareSession = useCallback(
+    async (sessionProfile: Profile, sessionLocalFallback: boolean) => {
+      setProfileBoth(sessionProfile);
+      setLocalFallback(sessionLocalFallback);
+      if (!sessionLocalFallback) {
+        await prepareAccount().catch(() => undefined);
+      }
+      await ensurePlan(sessionProfile);
+      invalidateState();
+    },
+    [ensurePlan, invalidateState, setProfileBoth],
+  );
+
   // Restaura a sessão ao abrir, prepara a conta (edital inicial + meta) e
   // mantém a tela sincronizada via Realtime quando a parceira registra algo.
   useEffect(() => {
@@ -62,20 +102,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     void (async () => {
       const session = await getActiveSession().catch(() => null);
       if (cancelled || !session) return;
-      setProfile(session.profile);
-      setLocalFallback(session.localFallback);
-      if (!session.localFallback) {
-        await migrateLegacyData().catch(() => undefined);
-        await prepareAccount().catch(() => undefined);
-      }
-      if (!cancelled) invalidateState();
+      await prepareSession(session.profile, session.localFallback);
     })();
     const unsubscribeRealtime = subscribeRealtime(invalidateState);
     const unsubscribeAuth = onAuthChange((signedIn) => {
       if (!signedIn) {
-        setProfile(null);
+        setProfileBoth(null);
         setLocalFallback(false);
         invalidateState();
+      } else if (!profileRef.current) {
+        // Sessão restaurada depois da primeira checagem (refresh de token):
+        // resolve o perfil em vez de deixar a usuária presa na Home.
+        void (async () => {
+          const session = await getActiveSession().catch(() => null);
+          if (session && !profileRef.current) {
+            await prepareSession(session.profile, session.localFallback);
+          }
+        })();
       }
     });
     return () => {
@@ -83,28 +126,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       unsubscribeRealtime();
       unsubscribeAuth();
     };
-  }, [invalidateState]);
+  }, [invalidateState, prepareSession, setProfileBoth]);
 
   const login = useCallback(
     async (email: string, password: string) => {
       const result = await signInRequest(email, password);
-      setProfile(result.profile);
-      setLocalFallback(result.localFallback);
-      if (!result.localFallback) {
-        await migrateLegacyData().catch(() => undefined);
-        await prepareAccount().catch(() => undefined);
-      }
-      invalidateState();
+      await prepareSession(result.profile, result.localFallback);
     },
-    [invalidateState],
+    [prepareSession],
   );
 
   const logout = useCallback(async () => {
     await signOutRequest().catch(() => undefined);
-    setProfile(null);
+    setProfileBoth(null);
     setLocalFallback(false);
     invalidateState();
-  }, [invalidateState]);
+  }, [invalidateState, setProfileBoth]);
 
   const value = useMemo<AuthContextValue>(
     () => ({ profile, localFallback, login, logout }),

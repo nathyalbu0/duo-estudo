@@ -17,7 +17,7 @@ export interface ProfileTheme {
 export const PROFILES: Record<Profile, ProfileTheme> = {
   nathaly: {
     name: "Nathaly",
-    focus: "Analista / Técnico de TI · Tribunais",
+    focus: "DPDF · Desenvolvimento de Sistemas",
     color: "#8B5CF6",
     accent: "#8B5CF6",
     soft: "rgba(139,92,246,0.14)",

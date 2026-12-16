@@ -11,6 +11,17 @@ import type {
   SubjectWeight,
   Topic,
 } from "../types";
+import {
+  BASE_COMMON_EXTRA_TOPICS,
+  BASE_COMMON_MARKER,
+  BASE_COMMON_SUBJECTS,
+  DPDF_APPLIED_MARKER,
+  DPDF_EXAM,
+  DPDF_OFF_SYLLABUS_SUBJECTS,
+  DPDF_OFF_SYLLABUS_SUFFIX,
+  DPDF_SUBJECTS,
+  DPDF_SUBJECT_RENAMES,
+} from "../utils/dpdfPlan";
 import { SEED_SYLLABUS as SEED } from "../utils/seedData";
 
 /**
@@ -115,8 +126,28 @@ function clearLocalSession() {
   }
 }
 
+function normalizeIdentityText(text: string): string {
+  return text
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase();
+}
+
+/**
+ * Sinal forte de identidade no e-mail de login. Quando existe, ele manda na
+ * detecção do perfil: uma linha antiga/duplicada em `profiles` (outro uuid
+ * com o nome dela) nunca pode virar a Nathaly em Camille — era assim que a
+ * aba "Meu Plano" (só da Nathaly) sumia para ela.
+ */
+function profileSignalFromEmail(email: string): Profile | null {
+  const e = normalizeIdentityText(email);
+  if (e.includes("nathaly") || e.includes("nathalia")) return "nathaly";
+  if (e.includes("camille") || e.includes("camila")) return "camille";
+  return null;
+}
+
 function profileFromEmail(email: string): Profile {
-  return email.toLowerCase().includes("camille") ? "camille" : "nathaly";
+  return profileSignalFromEmail(email) ?? "nathaly";
 }
 
 /** Erro de rede/CORS do ambiente de preview (fetch nem chega ao Supabase). */
@@ -138,9 +169,9 @@ function seedLocalState(): State {
   const subjects: Subject[] = [];
   const topics: Topic[] = [];
   for (const profile of ["nathaly", "camille"] as Profile[]) {
-    for (const [name, topicNames] of SEED[profile]) {
+    for (const [name, topicNames, weight] of SEED[profile]) {
       const sid = subjectId(profile, name);
-      subjects.push({ id: sid, profile, name, sort: subjects.length, weight: 1 });
+      subjects.push({ id: sid, profile, name, sort: subjects.length, weight: clampWeight(weight ?? 1) });
       for (const topicName of topicNames) {
         topics.push({
           id: `local-topic-${topics.length + 1}`,
@@ -181,7 +212,9 @@ function readLocalState(): State {
   ) {
     return {
       ...stored,
-      subjects: stored.subjects.map((s) => ({ ...s, weight: clampWeight(s.weight) })),
+      subjects: sortSubjectsForDisplay(
+        stored.subjects.map((s) => ({ ...s, weight: clampWeight(s.weight) })),
+      ),
       mockExams: Array.isArray(stored.mockExams) ? stored.mockExams : [],
       weeklyGoalHours: stored.weeklyGoalHours > 0 ? stored.weeklyGoalHours : 20,
       examCountdowns: mergeCountdowns(stored.examCountdowns, readLocalCountdowns()),
@@ -210,17 +243,44 @@ export function isLocalMode(): boolean {
 
 function registerProfile(userId: string, profile: Profile, force = false) {
   const existing = userIdByProfile.get(profile);
-  if (!existing || force) userIdByProfile.set(profile, userId);
+  // Linha duplicada/antiga do mesmo perfil não rouba o lugar da conta atual:
+  // sem `force`, ela é ignorada; com `force` (a própria usuária logada), a
+  // conta atual assume e o uuid antigo deixa de mapear para o perfil.
+  if (existing && existing !== userId && !force) return;
+  if (existing && existing !== userId) profileByUserId.delete(existing);
+  userIdByProfile.set(profile, userId);
   profileByUserId.set(userId, profile);
 }
 
 function profileKeyFromRow(row: Record<string, unknown>): Profile | null {
-  const name = String(row.name ?? "").toLowerCase();
-  if (name.includes("camille")) return "camille";
-  if (name.includes("nathaly")) return "nathaly";
-  const color = String(row.theme_color ?? "").toLowerCase();
-  if (color.includes("2563eb") || color.includes("3b82f6")) return "camille";
-  if (color.includes("8b5cf6")) return "nathaly";
+  const name = normalizeIdentityText(String(row.name ?? ""));
+  const isNathaly = name.includes("nathaly") || name.includes("nathalia");
+  const isCamille = name.includes("camille") || name.includes("camila");
+  if (isNathaly && !isCamille) return "nathaly";
+  if (isCamille && !isNathaly) return "camille";
+  if (typeof row.email === "string") {
+    const fromEmail = profileSignalFromEmail(row.email);
+    if (fromEmail) return fromEmail;
+  }
+  const color = normalizeIdentityText(String(row.theme_color ?? ""));
+  const violet =
+    color.includes("8b5cf6") ||
+    color.includes("a78bfa") ||
+    color.includes("c4a6e8") ||
+    color.includes("7c3aed") ||
+    color.includes("violet") ||
+    color.includes("roxo") ||
+    color.includes("lilas") ||
+    color.includes("purple");
+  const blue =
+    color.includes("2563eb") ||
+    color.includes("3b82f6") ||
+    color.includes("60a5fa") ||
+    color.includes("azul") ||
+    color.includes("blue") ||
+    color.includes("royal");
+  if (violet && !blue) return "nathaly";
+  if (blue && !violet) return "camille";
   return null;
 }
 
@@ -231,7 +291,12 @@ async function loadProfileRows(): Promise<Array<Record<string, unknown>>> {
 }
 
 function applyProfileRows(rows: Array<Record<string, unknown>>) {
-  for (const row of rows) {
+  // A linha da própria usuária logada entra primeiro, para uma linha
+  // duplicada/antiga do mesmo perfil nunca ocupar o lugar dela.
+  const ordered = [...rows].sort((a, b) =>
+    a.id === currentUser?.id ? -1 : b.id === currentUser?.id ? 1 : 0,
+  );
+  for (const row of ordered) {
     const key = profileKeyFromRow(row);
     if (key && typeof row.id === "string") {
       registerProfile(row.id, key, row.id === currentUser?.id);
@@ -246,26 +311,47 @@ function applyProfileRows(rows: Array<Record<string, unknown>>) {
  */
 async function resolveSelf(user: AuthUser): Promise<Profile> {
   currentUser = user;
-  applyProfileRows(await loadProfileRows());
-  const known = profileByUserId.get(user.id);
-  if (known) {
-    selfProfile = known;
-    registerProfile(user.id, known, true);
-    return known;
+  const rows = await loadProfileRows();
+  applyProfileRows(rows);
+  const ownRow = rows.find((row) => row.id === user.id) ?? null;
+  const rowKey = ownRow ? profileKeyFromRow(ownRow) : null;
+  const emailSignal = profileSignalFromEmail(user.email);
+  let derived: Profile;
+  if (emailSignal) {
+    // O e-mail de login é a identidade mais confiável: mesmo que a linha em
+    // `profiles` esteja com nome/cor trocados ou exista uma linha duplicada
+    // antiga com o nome dela, a Nathaly entra como Nathaly (e vice-versa).
+    derived = emailSignal;
+  } else if (rowKey) {
+    derived = rowKey;
+  } else {
+    // E-mail genérico e sem linha própria reconhecível: nunca atribuir
+    // Camille só porque uma linha antiga/duplicada ocupa o lugar da
+    // Nathaly — era isso que escondia o "Meu Plano" dela. A conta
+    // autenticada assume como Nathaly e a linha duplicada é ignorada
+    // (registerProfile com force); a Camille entra pelo e-mail dela ou
+    // pela linha própria reconhecível em `profiles`.
+    derived = "nathaly";
   }
-  let derived: Profile = profileFromEmail(user.email);
-  const other: Profile = derived === "nathaly" ? "camille" : "nathaly";
-  if (userIdByProfile.has(derived) && !userIdByProfile.has(other)) derived = other;
   registerProfile(user.id, derived, true);
   selfProfile = derived;
-  const meta = PROFILES[derived];
-  await supabase
-    .from("profiles")
-    .upsert({ id: user.id, name: meta.name, theme_color: meta.color, target_exam: meta.focus })
-    .then(
-      () => undefined,
-      () => undefined,
-    );
+  if (!ownRow || rowKey !== derived) {
+    // Cria/repara a própria linha sem tocar em target_exam/exam_date (a
+    // contagem regressiva dela não pode ser apagada pela reparação).
+    const meta = PROFILES[derived];
+    const { error } = await supabase
+      .from("profiles")
+      .upsert({ id: user.id, name: meta.name, theme_color: meta.color });
+    if (error && !ownRow) {
+      await supabase
+        .from("profiles")
+        .upsert({ id: user.id, name: meta.name, theme_color: meta.color, target_exam: meta.focus })
+        .then(
+          () => undefined,
+          () => undefined,
+        );
+    }
+  }
   return derived;
 }
 
@@ -565,7 +651,7 @@ export async function prepareAccount(): Promise<void> {
     const base = Date.now();
     const rows: Array<Record<string, unknown>> = [];
     let i = 0;
-    for (const [subject, topicNames] of SEED[profile]) {
+    for (const [subject, topicNames, weight] of SEED[profile]) {
       for (const topic of topicNames) {
         rows.push({
           user_id: userId,
@@ -577,13 +663,22 @@ export async function prepareAccount(): Promise<void> {
           rev_30d: false,
           questions_done: 0,
           questions_correct: 0,
+          weight: clampWeight(weight ?? 1),
           // created_at escalonado preserva a ordem do edital
           created_at: new Date(base + i * 1000).toISOString(),
         });
         i += 1;
       }
     }
-    const { error } = await supabase.from("syllabus_topics").insert(rows);
+    let { error } = await supabase.from("syllabus_topics").insert(rows);
+    if (error && isMissingWeightColumn(error)) {
+      // Sem a coluna weight: semeia sem ela e guarda os pesos neste aparelho.
+      for (const [subject, , weight] of SEED[profile]) {
+        rememberLocalWeight(subjectId(profile, subject), clampWeight(weight ?? 1));
+      }
+      const withoutWeight = rows.map(({ weight: _weight, ...rest }) => rest);
+      ({ error } = await supabase.from("syllabus_topics").insert(withoutWeight));
+    }
     if (!error) lsWrite(flag, true);
   }
 
@@ -594,6 +689,429 @@ export async function prepareAccount(): Promise<void> {
       () => undefined,
     );
   }
+}
+
+// ---------------------------------------------------------------------------
+// Plano DPDF da Nathaly (edital verticalizado + pesos + contagem regressiva)
+// ---------------------------------------------------------------------------
+// Garantido a cada login dela (real ou local), de forma idempotente: as
+// matérias genéricas que correspondem a disciplinas da DPDF são renomeadas
+// no lugar (tópicos, marcações e questões preservados), as disciplinas/
+// tópicos que faltam são adicionados, os Pesos 1/2/3 são definidos pela
+// quantidade de questões na primeira aplicação e a contagem regressiva
+// passa a ser a prova de 21/02/2027. Nada é apagado, ajustes dela (pesos,
+// contagem com data) não são desfeitos e o perfil da Camille não é tocado.
+// A matéria Fiscalização de Contratos de TI sinaliza a primeira aplicação;
+// nas seguintes, só se completa o que estiver faltando.
+
+/** Comparação sem acento/caixa para não duplicar matéria/tópico. */
+function normalizeKeyText(text: string): string {
+  return text
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+const DPDF_SUBJECT_ORDER = new Map(DPDF_SUBJECTS.map((s, i) => [s.name, i]));
+
+/** No edital da Nathaly, disciplinas da DPDF primeiro, na ordem do plano. */
+function sortSubjectsForDisplay(subjects: Subject[]): Subject[] {
+  return [...subjects].sort((a, b) => {
+    if (a.profile !== "nathaly" || b.profile !== "nathaly") return 0;
+    const ai = DPDF_SUBJECT_ORDER.get(a.name);
+    const bi = DPDF_SUBJECT_ORDER.get(b.name);
+    if (ai !== undefined && bi !== undefined) return ai - bi;
+    if (ai !== undefined) return -1;
+    if (bi !== undefined) return 1;
+    return 0;
+  });
+}
+
+async function applyDpdfWeightsRemote(userId: string): Promise<void> {
+  const weighted: Array<[string, SubjectWeight]> = [
+    ...DPDF_SUBJECTS.map((s) => [s.name, s.weight] as [string, SubjectWeight]),
+    ...DPDF_OFF_SYLLABUS_SUBJECTS.map(
+      (name) => [`${name}${DPDF_OFF_SYLLABUS_SUFFIX}`, 1] as [string, SubjectWeight],
+    ),
+  ];
+  for (const [name, weight] of weighted) {
+    rememberLocalWeight(subjectId("nathaly", name), weight);
+  }
+  for (const [name, weight] of weighted) {
+    const { error } = await supabase
+      .from("syllabus_topics")
+      .update({ weight })
+      .eq("user_id", userId)
+      .eq("subject", name);
+    // Sem a coluna weight, os pesos já ficaram neste aparelho.
+    if (error && isMissingWeightColumn(error)) return;
+  }
+}
+
+/**
+ * A contagem da DPDF deve ser preenchida quando ainda não há DATA da prova
+ * e o concurso alvo está vazio, já é a DPDF ou é um foco antigo automático
+ * (ex.: "Analista de TI · TRT…", gravado na criação da conta). Um alvo que
+ * ela mesma escolheu, sem data, é respeitado. Antes, bastava existir um
+ * target_exam qualquer — mesmo sem exam_date — para a contagem nunca ser
+ * gravada e o painel ficar em "Definir data da prova".
+ */
+function shouldFillDpdfCountdown(targetExam: string, examDate: string | null): boolean {
+  if (examDate) return false;
+  const target = normalizeKeyText(targetExam);
+  return (
+    !target ||
+    target.includes("dpdf") ||
+    target.includes("defensoria") ||
+    target.includes("desenvolvimento de sistemas") ||
+    target.includes("trt")
+  );
+}
+
+async function ensureDpdfCountdownRemote(userId: string, force: boolean): Promise<void> {
+  if (!force) {
+    const local = readLocalCountdowns().nathaly;
+    const { data } = await supabase.from("profiles").select("*").eq("id", userId).limit(1);
+    const row = (data?.[0] ?? null) as Record<string, unknown> | null;
+    const remoteTarget = row ? str(row.target_exam).trim() : "";
+    const remoteDate = row ? normalizeExamDate(row.exam_date) : null;
+    if (remoteDate) return;
+    const effectiveTarget = remoteTarget || local.targetExam;
+    if (local.examDate) {
+      // A data já aparece pelo espelho local; persiste no banco se o alvo é
+      // a DPDF (ou está vazio), sem trocar a data que ela já vê.
+      if (!shouldFillDpdfCountdown(effectiveTarget, null)) return;
+      await api
+        .setExamCountdown({
+          profile: "nathaly",
+          targetExam: effectiveTarget || DPDF_EXAM.targetExam,
+          examDate: local.examDate,
+        })
+        .catch(() => undefined);
+      return;
+    }
+    if (!shouldFillDpdfCountdown(effectiveTarget, null)) return;
+  }
+  await api
+    .setExamCountdown({
+      profile: "nathaly",
+      targetExam: DPDF_EXAM.targetExam,
+      examDate: DPDF_EXAM.examDate,
+    })
+    .catch(() => undefined);
+}
+
+function applyDpdfPlanLocal(): void {
+  const state = readLocalState();
+  const mine = () => state.subjects.filter((s) => s.profile === "nathaly");
+  const renameSubject = (from: string, to: string) => {
+    const subject = mine().find((s) => s.name === from);
+    if (!subject || mine().some((s) => s.name === to)) return;
+    const oldId = subject.id;
+    subject.name = to;
+    subject.id = subjectId("nathaly", to);
+    for (const topic of state.topics) {
+      if (topic.subjectId === oldId) topic.subjectId = subject.id;
+    }
+  };
+  const ensureSubjectTopics = (
+    name: string,
+    weight: SubjectWeight,
+    topicNames: string[],
+    setWeight = true,
+  ) => {
+    let subject = mine().find((s) => normalizeKeyText(s.name) === normalizeKeyText(name));
+    if (!subject) {
+      subject = {
+        id: subjectId("nathaly", name),
+        profile: "nathaly",
+        name,
+        sort: state.subjects.length,
+        weight,
+      };
+      state.subjects.push(subject);
+    } else if (setWeight) {
+      // Só na primeira aplicação: depois, o peso que ela ajustou fica.
+      subject.weight = weight;
+    }
+    const existingTopics = new Set(
+      state.topics.filter((t) => t.subjectId === subject.id).map((t) => normalizeKeyText(t.name)),
+    );
+    for (const topicName of topicNames) {
+      if (existingTopics.has(normalizeKeyText(topicName))) continue;
+      existingTopics.add(normalizeKeyText(topicName));
+      state.topics.push({
+        id: `local-topic-plano-${state.topics.length + 1}`,
+        subjectId: subject.id,
+        profile: "nathaly",
+        name: topicName,
+        theory: false,
+        rev24: false,
+        rev7: false,
+        rev30: false,
+        theoryAt: null,
+        questionsDone: 0,
+        questionsCorrect: 0,
+        sort: state.topics.length,
+      });
+    }
+    return subject;
+  };
+
+  // Idempotente a cada login dela: completa o que faltar (matéria/tópico do
+  // plano) sem apagar progresso nem desfazer pesos/contagem que ela ajustou.
+  // Se uma aplicação anterior parou no meio, a próxima termina o serviço.
+  const firstApplication = !mine().some((s) => s.name === DPDF_APPLIED_MARKER);
+  for (const [from, to] of DPDF_SUBJECT_RENAMES) renameSubject(from, to);
+  if (firstApplication) {
+    for (const name of DPDF_OFF_SYLLABUS_SUBJECTS) {
+      renameSubject(name, `${name}${DPDF_OFF_SYLLABUS_SUFFIX}`);
+    }
+  }
+  for (const dpdfSubject of DPDF_SUBJECTS) {
+    ensureSubjectTopics(dpdfSubject.name, dpdfSubject.weight, dpdfSubject.topics, firstApplication);
+  }
+  if (firstApplication) {
+    for (const subject of mine()) {
+      if (subject.name.endsWith(DPDF_OFF_SYLLABUS_SUFFIX)) subject.weight = 1;
+    }
+  } else {
+    const dpdfPresent = mine().filter((s) => DPDF_SUBJECT_ORDER.has(s.name));
+    if (dpdfPresent.length > 0 && dpdfPresent.every((s) => s.weight === 1)) {
+      for (const subject of dpdfPresent) {
+        subject.weight = DPDF_SUBJECTS[DPDF_SUBJECT_ORDER.get(subject.name) ?? 0]?.weight ?? 1;
+      }
+    }
+  }
+  const countdown = state.examCountdowns?.nathaly;
+  if (firstApplication || shouldFillDpdfCountdown(countdown?.targetExam ?? "", countdown?.examDate ?? null)) {
+    state.examCountdowns = {
+      ...state.examCountdowns,
+      nathaly: { targetExam: DPDF_EXAM.targetExam, examDate: DPDF_EXAM.examDate },
+    };
+    rememberLocalCountdown("nathaly", state.examCountdowns.nathaly);
+  }
+  // Trilha dupla: base comum do CONFEF/TJDFT. Redes e Direito Administrativo
+  // voltam ao nome normal (são base comum, não matéria fora do plano) e
+  // ganham os tópicos que faltam, a cada login, sem duplicar.
+  const firstBaseCommon = !mine().some((s) => s.name === BASE_COMMON_MARKER);
+  for (const name of DPDF_OFF_SYLLABUS_SUBJECTS) {
+    renameSubject(`${name}${DPDF_OFF_SYLLABUS_SUFFIX}`, name);
+  }
+  for (const baseSubject of BASE_COMMON_SUBJECTS) {
+    ensureSubjectTopics(baseSubject.name, baseSubject.weight, baseSubject.topics, firstBaseCommon);
+  }
+  for (const [name, extraTopics] of Object.entries(BASE_COMMON_EXTRA_TOPICS)) {
+    const subject = mine().find((s) => s.name === name);
+    if (subject) ensureSubjectTopics(name, subject.weight, extraTopics, false);
+  }
+  state.subjects = sortSubjectsForDisplay(state.subjects);
+  writeLocalState(state);
+}
+
+/**
+ * Aplica/garante o plano da Nathaly nos dados dela, de forma idempotente a
+ * cada login: renomeia equivalentes no lugar, insere só as matérias/tópicos
+ * que faltam e completa pesos/contagem que ainda não foram definidos — sem
+ * apagar progresso, sem desfazer ajustes dela e sem tocar na Camille.
+ * Retorna false quando o Supabase não respondeu/recusou, para quem chamou
+ * poder tentar de novo (antes a falha era silenciosa e o plano simplesmente
+ * não aparecia).
+ */
+export async function applyDpdfPlan(profile: Profile): Promise<boolean> {
+  if (profile !== "nathaly") return true;
+  if (localMode) {
+    applyDpdfPlanLocal();
+    return true;
+  }
+  if (!currentUser || selfProfile !== "nathaly") return false;
+  const userId = currentUser.id;
+
+  const { data, error } = await supabase
+    .from("syllabus_topics")
+    .select("*")
+    .eq("user_id", userId);
+  if (error || !data) return false;
+  const rows = data as Array<Record<string, unknown>>;
+  const subjectNames = new Set(rows.map((r) => str(r.subject)));
+  const firstApplication = !subjectNames.has(DPDF_APPLIED_MARKER);
+
+  // Renomeia as matérias equivalentes sempre no lugar: as linhas (e o
+  // progresso nelas) são as mesmas. O sufixo "(fora do edital DPDF)" só
+  // entra na primeira aplicação — depois a base comum já devolveu o nome.
+  const renames: Array<[string, string]> = [
+    ...DPDF_SUBJECT_RENAMES,
+    ...(firstApplication
+      ? DPDF_OFF_SYLLABUS_SUBJECTS.map(
+          (name) => [name, `${name}${DPDF_OFF_SYLLABUS_SUFFIX}`] as [string, string],
+        )
+      : []),
+  ];
+  for (const [from, to] of renames) {
+    if (!subjectNames.has(from) || subjectNames.has(to)) continue;
+    const { error: renameError } = await supabase
+      .from("syllabus_topics")
+      .update({ subject: to })
+      .eq("user_id", userId)
+      .eq("subject", from);
+    if (renameError) return false;
+    subjectNames.delete(from);
+    subjectNames.add(to);
+    for (const row of rows) {
+      if (str(row.subject) === from) row.subject = to;
+    }
+  }
+
+  // Adiciona as disciplinas/tópicos do plano que ainda não existem — também
+  // quando o marcador já existe, para completar uma aplicação parcial.
+  const existingTopicKeys = new Set(
+    rows
+      .filter((r) => str(r.topic))
+      .map((r) => `${normalizeKeyText(str(r.subject))}::${normalizeKeyText(str(r.topic))}`),
+  );
+  const newRows: Array<Record<string, unknown>> = [];
+  const base = Date.now();
+  for (const dpdfSubject of DPDF_SUBJECTS) {
+    for (const topic of dpdfSubject.topics) {
+      const key = `${normalizeKeyText(dpdfSubject.name)}::${normalizeKeyText(topic)}`;
+      if (existingTopicKeys.has(key)) continue;
+      existingTopicKeys.add(key);
+      newRows.push({
+        user_id: userId,
+        subject: dpdfSubject.name,
+        topic,
+        theory_done: false,
+        rev_24h: false,
+        rev_7d: false,
+        rev_30d: false,
+        questions_done: 0,
+        questions_correct: 0,
+        weight: dpdfSubject.weight,
+        created_at: new Date(base + newRows.length * 1000).toISOString(),
+      });
+    }
+  }
+  for (let start = 0; start < newRows.length; start += 200) {
+    const chunk = newRows.slice(start, start + 200);
+    let { error: insertError } = await supabase.from("syllabus_topics").insert(chunk);
+    if (insertError && isMissingWeightColumn(insertError)) {
+      const withoutWeight = chunk.map(({ weight: _weight, ...rest }) => rest);
+      ({ error: insertError } = await supabase.from("syllabus_topics").insert(withoutWeight));
+    }
+    if (insertError) return false;
+  }
+
+  if (firstApplication) {
+    await applyDpdfWeightsRemote(userId);
+  } else {
+    // Conta já semeada com o edital do plano, mas pesos nunca definidos:
+    // define uma vez; pesos que ela ajustou não são sobrescritos.
+    const localWeights = readLocalWeights();
+    const dpdfRows = rows.filter((r) => DPDF_SUBJECT_ORDER.has(str(r.subject)));
+    const weightsUnset =
+      dpdfRows.length > 0 &&
+      dpdfRows.every((r) => r.weight == null || clampWeight(r.weight) === 1) &&
+      !DPDF_SUBJECTS.some(
+        (s) => s.weight > 1 && (localWeights[subjectId("nathaly", s.name)] ?? 1) > 1,
+      );
+    if (weightsUnset) await applyDpdfWeightsRemote(userId);
+  }
+  await ensureDpdfCountdownRemote(userId, firstApplication);
+  return applyBaseCommonRemote(userId);
+}
+
+/**
+ * Trilha dupla no Supabase: garante a base comum do CONFEF/TJDFT a cada
+ * login dela (só insere o que falta). Redes e Direito Administrativo voltam
+ * ao nome normal e ganham os tópicos que faltam; Peso 1 até a prova da DPDF
+ * é definido só na primeira aplicação da base comum.
+ */
+async function applyBaseCommonRemote(userId: string): Promise<boolean> {
+  const { data, error } = await supabase
+    .from("syllabus_topics")
+    .select("*")
+    .eq("user_id", userId);
+  if (error || !data) return false;
+  const rows = data as Array<Record<string, unknown>>;
+  const subjectNames = new Set(rows.map((r) => str(r.subject)));
+  const firstBaseCommon = !subjectNames.has(BASE_COMMON_MARKER);
+
+  for (const name of DPDF_OFF_SYLLABUS_SUBJECTS) {
+    const suffixed = `${name}${DPDF_OFF_SYLLABUS_SUFFIX}`;
+    if (!subjectNames.has(suffixed) || subjectNames.has(name)) continue;
+    const { error: renameError } = await supabase
+      .from("syllabus_topics")
+      .update({ subject: name })
+      .eq("user_id", userId)
+      .eq("subject", suffixed);
+    if (renameError) return false;
+    subjectNames.delete(suffixed);
+    subjectNames.add(name);
+    for (const row of rows) {
+      if (str(row.subject) === suffixed) row.subject = name;
+    }
+  }
+
+  const existingTopicKeys = new Set(
+    rows
+      .filter((r) => str(r.topic))
+      .map((r) => `${normalizeKeyText(str(r.subject))}::${normalizeKeyText(str(r.topic))}`),
+  );
+  const wanted: Array<{ name: string; weight: SubjectWeight; topics: string[] }> = [
+    ...BASE_COMMON_SUBJECTS.map((s) => ({ name: s.name, weight: s.weight, topics: s.topics })),
+    // Tópicos extras só nas matérias que ela já tem (não recria excluída).
+    ...Object.entries(BASE_COMMON_EXTRA_TOPICS)
+      .filter(([name]) => subjectNames.has(name))
+      .map(([name, topics]) => ({ name, weight: 1 as SubjectWeight, topics })),
+  ];
+  const newRows: Array<Record<string, unknown>> = [];
+  const base = Date.now();
+  for (const subject of wanted) {
+    if (firstBaseCommon) rememberLocalWeight(subjectId("nathaly", subject.name), subject.weight);
+    for (const topic of subject.topics) {
+      const key = `${normalizeKeyText(subject.name)}::${normalizeKeyText(topic)}`;
+      if (existingTopicKeys.has(key)) continue;
+      existingTopicKeys.add(key);
+      newRows.push({
+        user_id: userId,
+        subject: subject.name,
+        topic,
+        theory_done: false,
+        rev_24h: false,
+        rev_7d: false,
+        rev_30d: false,
+        questions_done: 0,
+        questions_correct: 0,
+        weight: subject.weight,
+        created_at: new Date(base + newRows.length * 1000).toISOString(),
+      });
+    }
+  }
+  for (let start = 0; start < newRows.length; start += 200) {
+    const chunk = newRows.slice(start, start + 200);
+    let { error: insertError } = await supabase.from("syllabus_topics").insert(chunk);
+    if (insertError && isMissingWeightColumn(insertError)) {
+      const withoutWeight = chunk.map(({ weight: _weight, ...rest }) => rest);
+      ({ error: insertError } = await supabase.from("syllabus_topics").insert(withoutWeight));
+    }
+    if (insertError) return false;
+  }
+  if (firstBaseCommon) {
+    // Peso 1 nas matérias da base comum que já existiam (Redes/Direito Adm).
+    for (const name of DPDF_OFF_SYLLABUS_SUBJECTS) {
+      if (!subjectNames.has(name)) continue;
+      rememberLocalWeight(subjectId("nathaly", name), 1);
+      const { error: weightError } = await supabase
+        .from("syllabus_topics")
+        .update({ weight: 1 })
+        .eq("user_id", userId)
+        .eq("subject", name);
+      if (weightError && isMissingWeightColumn(weightError)) break;
+    }
+  }
+  return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -705,7 +1223,12 @@ async function getState(): Promise<State> {
   if (profilesRes.data) applyProfileRows(profileRows);
   const remoteCountdowns: Partial<Record<Profile, ExamCountdown>> = {};
   for (const row of profileRows) {
-    const key = profileKeyFromRow(row);
+    // A própria linha vale pelo perfil já resolvido no login, mesmo se o
+    // nome/cor gravados nela estiverem irreconhecíveis.
+    const key =
+      currentUser && row.id === currentUser.id && selfProfile
+        ? selfProfile
+        : profileKeyFromRow(row);
     if (!key) continue;
     remoteCountdowns[key] = {
       targetExam: str(row.target_exam).trim(),
@@ -835,7 +1358,7 @@ async function getState(): Promise<State> {
   const goal = settingsRow ? num(settingsRow.weekly_goal_hours) : 0;
 
   return {
-    subjects,
+    subjects: sortSubjectsForDisplay(subjects),
     topics,
     sessions,
     errors,
@@ -1706,9 +2229,3 @@ export const api = {
 export function currentSelfProfile(): Profile | null {
   return selfProfile;
 }
-
-/**
- * No projeto standalone não há banco interno para migrar: os dados já
- * vivem direto no Supabase. Mantido como no-op para o AuthContext.
- */
-export async function migrateLegacyData(): Promise<void> {}

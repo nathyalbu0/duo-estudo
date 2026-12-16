@@ -1,17 +1,36 @@
 # DuoEstudo — Nathaly & Camille
 
 Plataforma privada de estudos para concursos públicos, feita para duas
-pessoas estudarem juntas: edital verticalizado com revisões espaçadas e
-prioridade inteligente (Peso × Acerto), cronômetro global flutuante com
-sons ambiente, sala de estudo ao vivo, caderno de erros, simulados &
-discursiva, importador de edital por PDF, importador do Gran Cursos e
-progresso conjunto da dupla em tempo real.
+pessoas estudarem juntas: **Meu Plano** da Nathaly (DPDF Desenvolvimento de
+Sistemas + CONFEF Assistente Administrativo + TJDFT no radar, com contagem
+regressiva, fases e rodízio semanal), edital verticalizado com revisões
+espaçadas e prioridade inteligente (Peso × Acerto), cronômetro global
+flutuante com sons ambiente, sala de estudo ao vivo, caderno de erros,
+simulados & discursiva, importador de edital por PDF, importador do Gran
+Cursos e progresso conjunto da dupla em tempo real.
 
-- **Nathaly** — Violeta `#8B5CF6` · foco em concursos de TI
+Versão deste pacote: **2026.12.16.2** (a mesma que aparece no rodapé da
+Home e no cabeçalho do celular — use para conferir se o app instalado já
+atualizou).
+
+- **Nathaly** — Violeta `#8B5CF6` · DPDF + CONFEF + TJDFT
 - **Camille** — Azul Royal `#2563EB` · foco no TRT 8ª Região
 
 O login é individual (e-mail/senha no Supabase Auth) e define o perfil e a
 cor automaticamente — não existe seletor de perfil dentro da plataforma.
+A aba **Meu Plano** é só da Nathaly.
+
+## Atualizar o app no celular (ícone da tela inicial)
+
+1. Redeploye este pacote (Vercel) — os dados continuam no mesmo Supabase,
+   nada é apagado.
+2. No celular, **feche o app de verdade** (tire da lista de apps abertos)
+   e reabra pelo ícone. O service worker novo assume na hora e a página
+   recarrega já na versão nova.
+3. Confira o rodapé da Home: tem que mostrar a versão 2026.12.16.2.
+4. Se ainda mostrar a versão antiga, apague o ícone da tela inicial, abra
+   o endereço do deploy no navegador, entre com seu login e adicione à
+   tela inicial de novo.
 
 ## Rodando localmente
 
@@ -51,7 +70,9 @@ mas o recomendado é sempre configurar as variáveis no ambiente.
 3. Em **Settings → Environment Variables**, cadastre
    `VITE_SUPABASE_URL` e `VITE_SUPABASE_ANON_KEY`.
 4. Faça o deploy. Como é uma SPA de página única (sem rotas de URL), não é
-   necessário nenhum rewrite.
+   necessário nenhum rewrite. O `vercel.json` já manda os headers
+   anti-cache do `index.html`/`sw.js`/`manifest.json` para o PWA
+   instalado nunca ficar preso numa versão antiga.
 
 ## Supabase
 
@@ -76,7 +97,10 @@ Realtime (postgres_changes) é usado em `study_sessions`,
 `syllabus_topics`, `error_notebook`, `duo_settings`, `profiles` e
 `mock_exams`, e o canal de Presence `duo-live-presence` mostra quem está
 estudando agora. No primeiro login de cada usuária, o edital inicial dela
-é semeado automaticamente (`src/utils/seedData.ts`).
+é semeado automaticamente (`src/utils/seedData.ts`); no login da Nathaly,
+o plano DPDF + base comum CONFEF/TJDFT é garantido de forma idempotente
+(`applyDpdfPlan` em `src/services/api.ts`), sem apagar progresso e sem
+tocar no perfil da Camille.
 
 Se o Supabase estiver inacessível (ex.: preview sem rede externa), o login
 cai para um modo local temporário em `localStorage`, com aviso na tela.
@@ -86,14 +110,15 @@ cai para um modo local temporário em `localStorage`, com aviso na tela.
 ```
 public/
   manifest.json            # PWA da DuoEstudo
+  sw.js                    # service worker anti-versão-antiga
   logo-nc.png              # monograma NC
 src/
   lib/
     supabase.ts            # cliente @supabase/supabase-js (env + fallback)
     profiles.ts            # identidade visual/foco de cada usuária
+    appVersion.ts          # versão visível + atualização forçada
   types/
-    index.ts               # Profile, SyllabusTopic, StudySession,
-                           # ErrorNote, MockExam, DuoSettings, ...
+    index.ts               # tipos da plataforma
   contexts/
     AuthContext.tsx        # sessão Supabase, perfil logado e tema
     TimerContext.tsx       # cronômetro global persistente, áudio
@@ -101,9 +126,10 @@ src/
   services/
     api.ts                 # camada de dados (Supabase + fallback local)
   utils/
+    dpdfPlan.ts            # plano DPDF + CONFEF + TJDFT da Nathaly
     pdfParser.ts           # extração de PDF (pdfjs-dist) + parser de edital
     priorityCalculator.ts  # prioridade Peso × Acerto × Revisões vencidas
-    seedData.ts            # editais iniciais (TI / TRT-8)
+    seedData.ts            # editais iniciais
     stats.ts               # semana, sequência, edital, revisões
     format.ts              # formatação e datas pt-BR
     granParser.ts          # parser do desempenho do Gran Cursos
@@ -112,16 +138,18 @@ src/
     layout/                # Sidebar, MobileNav, FloatingTimer,
                            # SplashScreen, DuoLogo, LivePresence
     auth/                  # LandingLogin (Home + modal de login)
-    dashboard/             # MyDashboard, ExamCountdownModal, DuoProgress
+    dashboard/             # MyDashboard, DpdfPlan (Meu Plano),
+                           # ExamCountdownModal, DuoProgress
     syllabus/              # SyllabusView, PdfImportModal
     focus/                 # FocusTimerTab, ErrorNotebookTab,
                            # MockExamsTab, GranImportTab,
                            # AmbientSoundControl
-  App.tsx                  # Splash → Login → 4 views principais
-  main.tsx
+  App.tsx                  # Splash → Login → views principais
+  main.tsx                 # entrada + registro do service worker
   index.css                # Tailwind v4 + tema dark minimalista
 package.json
 vite.config.ts
+vercel.json                # headers anti-cache do PWA
 tailwind.config.js
 tsconfig.json
 index.html

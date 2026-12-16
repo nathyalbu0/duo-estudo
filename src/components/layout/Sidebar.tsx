@@ -1,8 +1,9 @@
+import { APP_VERSION_LABEL, forceAppUpdate } from "../../lib/appVersion";
 import { PROFILES } from "../../lib/profiles";
 import type { Profile } from "../../types";
 import { DuoLogo } from "./DuoLogo";
 import { PartnerLivePill } from "./LivePresence";
-import { NAV_ITEMS, type AppTab } from "./navigation";
+import { navItemsFor, type AppTab } from "./navigation";
 
 /**
  * Sidebar ultra limpa do desktop: logo, presença ao vivo da parceira,
@@ -41,7 +42,7 @@ export function Sidebar({
       <PartnerLivePill className="mt-6" />
 
       <ul className="mt-10 space-y-1">
-        {NAV_ITEMS.map((t) => {
+        {navItemsFor(profile).map((t) => {
           const Icon = t.icon;
           const active = tab === t.id;
           return (
@@ -78,7 +79,15 @@ export function Sidebar({
             Sair
           </button>
         </div>
-              </div>
+        <p className="mt-3 text-[11px] leading-relaxed text-[#71717A]">{APP_VERSION_LABEL}</p>
+        <button
+          type="button"
+          onClick={() => void forceAppUpdate()}
+          className="mt-1 block text-xs text-[#71717A] transition hover:text-white"
+        >
+          Atualizar app agora
+        </button>
+      </div>
     </nav>
   );
 }
